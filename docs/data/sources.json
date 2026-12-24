@@ -1,0 +1,21 @@
+{
+  "periods": [
+    {"id":"2024H1","label":"2024년 상반기","month":"2024년 4월","published":"2024-08-20","report":"https://www.mods.go.kr/board.es?act=view&bid=211&list_no=432307&mid=a10301030300","pdf":"https://www.mods.go.kr/boardDownload.es?bid=211&list_no=432307&seq=1"},
+    {"id":"2024H2","label":"2024년 하반기","month":"2024년 10월","published":"2025-02-20","report":"https://mods.go.kr/board.es?act=view&bid=211&list_no=435137&mid=a10301030100","pdf":"https://mods.go.kr/boardDownload.es?bid=211&list_no=435137&seq=1"},
+    {"id":"2025H1","label":"2025년 상반기","month":"2025년 4월","published":"2025-08-21","report":"https://mods.go.kr/board.es?act=view&bid=211&list_no=438142&mid=a10301030300","pdf":"https://mods.go.kr/boardDownload.es?bid=211&list_no=438142&seq=1"},
+    {"id":"2025H2","label":"2025년 하반기","month":"2025년 10월","published":"2026-02-24","report":"https://www.mods.go.kr/board.es?act=view&bid=211&list_no=443656&mid=a10301030300","pdf":"https://www.mods.go.kr/boardDownload.es?bid=211&list_no=443656&seq=1"},
+    {"id":"2026H1","label":"2026년 상반기","month":"2026년 4월","published":"2026-08-20","report":"https://mods.go.kr/board.es?act=view&bid=211&list_no=446550&mid=a10301010000","pdf":"https://mods.go.kr/boardDownload.es?bid=211&list_no=446550&seq=4"}
+  ],
+  "age": {
+    "table": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1ES3A03_A01S",
+    "id": "DT_1ES3A03_A01S",
+    "mirrors": [
+      {"label":"청년 고용률","url":"https://koreafacts.org/청년-15세에서-29세-고용률/"},
+      {"label":"고령층 고용률","url":"https://koreafacts.org/65세-이상-고용률/"},
+      {"label":"청년 취업자 수","url":"https://koreafacts.org/청년-15세에서-29세-취업자-수/"},
+      {"label":"고령층 취업자 수","url":"https://koreafacts.org/65세-이상-취업자-수/"}
+    ]
+  },
+  "next_release":"https://mods.go.kr/board.es?act=view&bid=211&list_no=447458&mid=a10301030100",
+  "repository":"https://github.com/HSC-Class02/LJY_Employment"
+}
