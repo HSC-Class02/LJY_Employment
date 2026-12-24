@@ -65,7 +65,7 @@ const option = (value, label) => `<option value="${safe(value)}">${safe(label)}<
 function pct(n) { return present(n) ? `${decimal.format(n)}%` : "—"; }
 function thousands(n) { return present(n) ? `${number.format(n)}천 명` : "—"; }
 function persons(n) { return present(n) ? `${number.format(n)}명` : "—"; }
-function round1(value) { return Math.round((value + Number.EPSILON) * 10) / 10; }
+function round1(value) { return Math.sign(value) * Math.round((Math.abs(value) + 1e-10) * 10) / 10; }
 
 function signed(value, unit, format) {
   if (!present(value)) return "—";
@@ -81,8 +81,23 @@ function delta(value, unit, format) {
 function median(values) {
   const sorted = values.filter(present).sort((a, b) => a - b);
   if (!sorted.length) return null;
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  return percentile(sorted, .5);
+}
+
+function percentile(sorted, fraction) {
+  const index = (sorted.length - 1) * fraction;
+  const low = Math.floor(index);
+  return sorted[low] + (sorted[Math.ceil(index)] - sorted[low]) * (index - low);
+}
+
+function directions(values) {
+  const result = { up: 0, same: 0, down: 0, total: 0 };
+  for (const value of values) {
+    if (!present(value)) continue;
+    result[value > 0 ? "up" : value < 0 ? "down" : "same"]++;
+    result.total++;
+  }
+  return result;
 }
 
 function cohort(records) {
@@ -185,6 +200,69 @@ function trend(values, title, unit, format) {
     </svg>`;
 }
 
+function rateDistribution(rows) {
+  const ordered = descending(rows, row => row.employment_rate_pct).reverse();
+  const rates = ordered.map(row => row.employment_rate_pct);
+  const start = Math.floor(rates[0] / 5) * 5;
+  const length = Math.max(1, Math.ceil((rates.at(-1) - start) / 5));
+  const counts = Array(length).fill(0);
+  for (const rate of rates) counts[Math.min(length - 1, Math.floor((rate - start) / 5))]++;
+  const medianRate = percentile(rates, .5);
+  const selected = rows.find(r => r.key === state.focus)?.employment_rate_pct;
+  const selectedBin = Math.min(length - 1, Math.floor((selected - start) / 5));
+  const max = Math.max(...counts);
+  return `<article class="card">
+    ${heading("시군구 고용률 분포", "고용률 5%p 구간별 시군구 수")}
+    <div class="histogram" style="--bins:${length}" role="list">
+      ${counts.map((count, i) => {
+        const from = start + i * 5;
+        const to = from + 5;
+        return `<div class="histogram-bin${i === selectedBin ? " highlighted" : ""}" role="listitem"
+              aria-label="${from}%부터 ${to}% 구간, ${number.format(count)}곳${i === selectedBin ? ", 상세 시군구 포함" : ""}">
+          <div class="histogram-bar" style="--height:${count / max * 100}%">
+            <span>${number.format(count)}</span><i aria-hidden="true"></i>
+          </div>
+          <span class="histogram-label" aria-hidden="true">${from}–${to}</span>
+        </div>`;
+      }).join("")}
+    </div>
+    <p class="chart-caption">가운데 50%의 고용률은 <strong>${pct(percentile(rates, .25))}~${pct(percentile(rates, .75))}</strong>이고, 중앙값은 ${pct(medianRate)}입니다.</p>
+    <p class="chart-caption">최저 ${safe(ordered[0].label)} ${pct(rates[0])} · 최고 ${safe(ordered.at(-1).label)} ${pct(rates.at(-1))}</p>
+  </article>`;
+}
+
+function employmentChanges(rows) {
+  const rate = directions(rows.map(r => r.rate_yoy_pp));
+  const employed = directions(rows.map(r => r.employed_yoy_thousands));
+  const bothUp = rows.filter(r => r.rate_yoy_pp > 0 && r.employed_yoy_thousands > 0).length;
+  const bothDown = rows.filter(r => r.rate_yoy_pp < 0 && r.employed_yoy_thousands < 0).length;
+  const groups = [["up", "증가"], ["same", "보합"], ["down", "감소"]];
+  const metrics = [["고용률", rate], ["취업자 수", employed]];
+  return `<article class="card">
+    ${heading("전년 동기 대비 고용 변화", "지표별 공표 증감 방향과 시군구 수")}
+    ${rate.total || employed.total ? `
+      <div class="direction-summary">
+        ${metrics.filter(([, counts]) => counts.total).map(([name, counts]) => `
+          <div class="direction-line" aria-hidden="true">
+            <span>${name}</span>
+            <div class="direction-bar">${groups.map(([key]) =>
+              `<span class="${key}" style="width:${counts[key] / counts.total * 100}%"></span>`
+            ).join("")}</div>
+          </div>`).join("")}
+      </div>
+      <table class="summary-table">
+        <thead><tr><th scope="col">지표</th>${groups.map(([key, label]) =>
+          `<th scope="col"><i class="direction-chip ${key}" aria-hidden="true"></i>${label}</th>`
+        ).join("")}</tr></thead>
+        <tbody>${metrics.map(([name, counts]) => `<tr><th scope="row">${name}</th>
+          ${groups.map(([key]) => `<td>${counts.total ? `${number.format(counts[key])}곳` : "—"}</td>`).join("")}
+        </tr>`).join("")}</tbody>
+      </table>
+      <p class="chart-caption">고용률과 취업자 수가 함께 증가한 곳은 <strong>${number.format(bothUp)}곳</strong>, 함께 감소한 곳은 ${number.format(bothDown)}곳입니다.</p>
+    ` : '<p class="note">전년 동기 비교 자료는 2025년 상반기부터 제공합니다.</p>'}
+  </article>`;
+}
+
 function pairRow(value, legend, max, secondary, flagged = false, tone = "") {
   return `<div class="pair-row ${tone}" aria-label="${safe(legend)} ${safe(pct(value))}">
     ${track(value, max, secondary)}<span class="bar-val">${pct(value)}${flag(flagged)}</span>
@@ -207,6 +285,76 @@ function industryDelta(row, previous, sector) {
   return present(before) && present(after) ? round1(after - before) : null;
 }
 
+function extremes(rows) {
+  const ranked = descending(rows, r => r.value);
+  return ranked.filter(r => r.value > 0).slice(0, 4).concat(ranked.filter(r => r.value < 0).slice(-4));
+}
+
+function industryChangeChart(rows, sector) {
+  const counts = directions(rows.map(r => r.value));
+  const selected = extremes(rows);
+  const span = Math.max(1, Math.ceil(Math.max(0, ...selected.map(r => Math.abs(r.value)))));
+  const startingPeriod = periodById(previousId(state.period));
+  return `<article class="card">
+    ${heading(`${sector.label} 비중의 지역별 변화`,
+      startingPeriod ? `${startingPeriod.label} → ${periodById(state.period).label} · 증가·감소 폭이 큰 지역 각각 최대 4곳`
+        : "같은 반기끼리 비교하는 전년 동기 변화")}
+    ${counts.total ? `
+      <p class="figure-finding">비교 가능한 ${number.format(counts.total)}곳 중 <strong>${number.format(counts.up)}곳 증가</strong>
+        <span> · ${number.format(counts.down)}곳 감소 · ${number.format(counts.same)}곳 보합</span></p>
+      ${selected.length ? `<div class="comparison-rows">
+        ${selected.map(row => {
+          const width = Math.abs(row.value) / span * 50;
+          return `<div class="comparison-row${row.key === state.focus ? " current" : ""}">
+            ${regionButton(row, "chart-select")}
+            <span class="change-track" aria-hidden="true"><i class="${row.value > 0 ? "up" : "down"}"
+              style="left:${row.value > 0 ? 50 : 50 - width}%;width:${width}%"></i></span>
+            <span class="bar-val">${delta(row.value, "%p", decimal)}${flag(row.marked)}</span>
+          </div>`;
+        }).join("")}
+        <div class="comparison-axis" aria-hidden="true"><span></span><span>−${span}%p <b>0</b> +${span}%p</span><span></span></div>
+      </div>` : '<p class="note">공표 인원으로 계산한 모든 지역의 변화가 소수 첫째 자리에서 0.0%p입니다.</p>'}
+      <p class="chart-caption">*는 두 기간 중 상대표준오차 25% 이상으로 표시된 산업 취업자 추정치가 있는 경우입니다.</p>
+    ` : '<p class="note">선택 범위에 두 기간의 산업 비중 비교값이 없습니다.</p>'}
+  </article>`;
+}
+
+function ageGap(row) {
+  const youth = row.youth_15_29_rate_pct;
+  const senior = row.age_65plus_rate_pct;
+  return present(youth) && present(senior) ? round1(senior - youth) : null;
+}
+
+function ageGapChart(rows) {
+  const gaps = rows.map(r => ({ ...r, value: ageGap(r) }));
+  const counts = directions(gaps.map(r => r.value));
+  const selected = extremes(gaps);
+  const medianGap = median(gaps.map(r => r.value));
+  return `<article class="card">
+    ${heading("청년과 고령층 고용률 격차", "두 집단의 차이가 큰 시군구 · 고령층 고용률에서 청년 고용률을 뺀 값")}
+    <p class="figure-finding"><strong>고령층이 높은 곳 ${number.format(counts.up)}곳</strong> · 청년이 높은 곳 ${number.format(counts.down)}곳
+      · 같음 ${number.format(counts.same)}곳 · 격차 중앙값 ${signed(medianGap, "%p", decimal)}</p>
+    <div class="legend"><span><i class="legend-mark youth"></i>청년 15~29세</span><span><i class="legend-mark senior"></i>고령층 65세 이상</span></div>
+    ${selected.length ? `<div class="comparison-rows">
+      ${selected.map(row => {
+        const youth = row.youth_15_29_rate_pct;
+        const senior = row.age_65plus_rate_pct;
+        const tooltip = `청년 ${pct(youth)} · 고령층 ${pct(senior)}`;
+        return `<div class="comparison-row${row.key === state.focus ? " current" : ""}">
+          ${regionButton(row, "chart-select")}
+          <span class="age-link" title="${safe(tooltip)}" role="img" aria-label="${safe(tooltip)}">
+            <i class="age-connector" style="left:${Math.min(youth, senior)}%;width:${Math.abs(senior - youth)}%"></i>
+            <i class="age-dot age-youth" style="left:${youth}%"></i>
+            <i class="age-dot age-senior" style="left:${senior}%"></i>
+          </span>
+          <span class="bar-val">${delta(row.value, "%p", decimal)}${flag(row.youth_rate_rse25 === 1 || row.age_65plus_rate_rse25 === 1)}</span>
+        </div>`;
+      }).join("")}
+      <div class="comparison-axis" aria-hidden="true"><span></span><span>0% <b>50%</b> 100%</span><span></span></div>
+    </div>` : '<p class="note">선택 범위에 0.0%p 이외의 연령대 격차가 없습니다.</p>'}
+  </article>`;
+}
+
 function overviewPanel(allRows, current) {
   const topEmployment = descending(allRows, r => r.employed_thousands)[0];
   const metric = employmentMetrics.find(m => m.id === state.employmentMetric);
@@ -217,9 +365,13 @@ function overviewPanel(allRows, current) {
       ${kpi("고용률 중앙값", pct(median(allRows.map(r => r.employment_rate_pct))), "시군구별 공표율 기준")}
       ${kpi("취업자 수 최다", thousands(topEmployment.employed_thousands), topEmployment.label)}
     </div>
+    <div class="cards analysis-cards">
+      ${rateDistribution(allRows)}
+      ${employmentChanges(allRows)}
+    </div>
     <div class="cards">
       <article class="card">
-        ${heading("시군구 상위 지역", "지역을 선택하면 오른쪽 추이가 바뀝니다.")}
+        ${heading("시군구 상위 지역", "지역을 선택해 상세 추이를 확인할 수 있습니다.")}
         ${segment(employmentMetrics, "employmentMetric")}
         ${ranking(allRows, metric)}
       </article>
@@ -234,39 +386,45 @@ function overviewPanel(allRows, current) {
 }
 
 function industryPanel(allRows, current) {
-  const earlier = byIndustry.get(previousId(state.period))?.get(state.focus);
+  const previous = byIndustry.get(previousId(state.period));
+  const earlier = previous?.get(state.focus);
   const chosen = sectors.find(s => s.id === state.industryMetric);
-  const rises = descending(allRows, row => industryDelta(row, byIndustry.get(previousId(state.period))?.get(row.key), chosen.id));
+  const changes = allRows.map(row => {
+    const base = previous?.get(row.key);
+    return { ...row, value: industryDelta(row, base, chosen.id), marked: isFlagged(row, chosen.id) || isFlagged(base, chosen.id) };
+  });
   const currentShare = industryShare(current, chosen.id);
   const change = industryDelta(current, earlier, chosen.id);
+  const currentCount = current[`${chosen.id}_thousands`];
+  const earlierCount = earlier?.[`${chosen.id}_thousands`];
   const series = periods.map(p => {
     const record = byIndustry.get(p.id).get(state.focus);
     return { period: p.id, value: industryShare(record, chosen.id), flag: isFlagged(record, chosen.id) };
   });
-  const largestIncrease = rises[0];
-  const gain = largestIncrease && industryDelta(largestIncrease, byIndustry.get(previousId(state.period)).get(largestIncrease.key), chosen.id);
-  const largestDetail = gain > 0 ? largestIncrease.label : "비교 범위에 증가한 지역 없음";
-  return `<div class="kpis">
-      ${kpi(`${chosen.short} 비중`, pct(currentShare), current.label)}
-      ${kpi("전년 동기 대비", signed(change, "%p", decimal), earlier ? "선택 지역 산업 비중" : "대시보드에 전년 동기 자료 없음")}
-      ${kpi("비중 증가 최대", gain > 0 ? signed(gain, "%p", decimal) : "—", earlier ? largestDetail : "대시보드에 전년 동기 자료 없음")}
+  return `<div class="industry-filter">
+      <label for="industry-metric">비교 산업</label>
+      <select id="industry-metric">${sectors.map(s => option(s.id, s.label)).join("")}</select>
     </div>
-    <div class="cards">
+    <div class="kpis">
+      ${kpi(`${chosen.short} 비중`, pct(currentShare), current.label)}
+      ${kpi("산업 비중 증감", signed(change, "%p", decimal), earlier ? "전년 동기 대비" : "전년 동기 자료 없음")}
+      ${kpi("산업 취업자 수", thousands(currentCount), present(earlierCount) ? `전년 동기 ${thousands(earlierCount)}` : current.label)}
+    </div>
+    <div class="cards analysis-cards">
       <article class="card">
         ${heading(`${current.label} · 산업 구성`, "산업별 취업자가 해당 지역 전체 취업자에서 차지하는 비중")}
         <div class="legend"><span><i class="legend-mark"></i>${safe(periodById(state.period).label)}</span>
           ${earlier ? `<span><i class="legend-mark old"></i>${safe(periodById(earlier.period).label)}</span>` : ""}</div>
         ${industryBars(current, earlier)}
       </article>
-      <article class="card">
-        ${heading(`${current.label} · 산업 비중 추이`, "산업을 선택하면 추이와 비교표의 증감 열이 바뀝니다.")}
-        <div class="field"><label for="industry-metric">산업</label><select id="industry-metric">
-          ${sectors.map(s => option(s.id, s.label)).join("")}</select></div>
-        ${trend(series, `${chosen.label} 비중 추이`, "%", pct)}
-        <p class="chart-caption">비중은 천 명 단위 공표값에서 계산해 원자료로 계산한 비중과 차이가 날 수 있습니다. *는 상대표준오차 25% 이상입니다.</p>
-      </article>
+      ${industryChangeChart(changes, chosen)}
     </div>
-    ${tableShell("시군구별 산업 비중", "각 열 제목을 선택해 정렬할 수 있습니다. ‘—’는 공표 수치가 비어 있는 항목입니다.")}`;
+    <article class="card trend-wide">
+      ${heading(`${current.label} · ${chosen.label} 비중 추이`, "반기별 산업 취업자 비중")}
+      ${trend(series, `${chosen.label} 비중 추이`, "%", pct)}
+      <p class="chart-caption">비중은 천 명 단위 공표 인원으로 계산했습니다. *는 상대표준오차 25% 이상입니다.</p>
+    </article>
+    ${tableShell("시군구별 산업 비중", "산업별 비중과 선택 산업의 취업자 수·비중 변화를 비교합니다. ‘—’는 공표값 또는 비교값이 없는 경우입니다.")}`;
 }
 
 function agePanel(allRows, current) {
@@ -278,27 +436,28 @@ function agePanel(allRows, current) {
   return `<div class="kpis">
       ${kpi("청년 고용률 중앙값", pct(youthMedian), `15~29세 · ${allRows.length}곳`)}
       ${kpi("고령층 고용률 중앙값", pct(seniorMedian), `65세 이상 · ${allRows.length}곳`)}
-      ${kpi("상세 시군구 고용률 격차", signed(round1(current[senior.id] - current[youth.id]), "%p", decimal), `${current.label} · 고령층−청년`)}
+      ${kpi("상세 시군구 고용률 격차", signed(ageGap(current), "%p", decimal), `${current.label} · 고령층−청년`)}
     </div>
-    <div class="cards">
-      <article class="card">
-        ${heading(`${current.label} · 연령별 고용`, "고용률의 분모는 각 연령대의 거주 인구입니다.")}
-        <div class="age-overview">
-          ${ageMetrics.map(m => `<div class="group">
-            <span class="group-label"><span><i class="legend-mark ${m.tone}"></i>${m.label}</span>
-            <span>${persons(current[m === youth ? "youth_15_29_employed_persons" : "age_65plus_employed_persons"])}</span></span>
-            ${pairRow(current[m.id], m.label, 100, false, current[m.flag] === 1, m.tone)}
-          </div>`).join("")}
-        </div>
-        <p class="chart-caption">취업자 수는 KOSIS의 천 명 단위(소수 첫째 자리)를 명 단위로 바꿔 표시합니다.</p>
-      </article>
+    <div class="cards analysis-cards">
+      ${ageGapChart(allRows)}
       <article class="card">
         ${heading("연령별 고용률 상위 지역", "연령대를 선택해 시군구를 비교합니다.")}
         ${segment(ageMetrics, "ageMetric")}
         ${ranking(allRows, metric)}
       </article>
     </div>
-    ${tableShell("시군구별 청년·고령층 고용", "2026년 상반기 · 228곳. *는 보도자료에서 상대표준오차 25% 이상으로 표시한 고용률입니다.")}`;
+    <article class="card">
+      ${heading(`${current.label} · 연령별 고용`, "고용률의 분모는 각 연령대의 거주 인구입니다.")}
+      <div class="age-overview">
+        ${ageMetrics.map(m => `<div class="group">
+          <span class="group-label"><span><i class="legend-mark ${m.tone}"></i>${m.label}</span>
+          <span>${persons(current[m === youth ? "youth_15_29_employed_persons" : "age_65plus_employed_persons"])}</span></span>
+          ${pairRow(current[m.id], m.label, 100, false, current[m.flag] === 1, m.tone)}
+        </div>`).join("")}
+      </div>
+      <p class="chart-caption">취업자 수는 KOSIS의 천 명 단위(소수 첫째 자리)를 명 단위로 바꿔 표시합니다.</p>
+    </article>
+    ${tableShell("시군구별 청년·고령층 고용", "고령층 고용률에서 청년 고용률을 빼 격차를 계산했습니다. *는 공표된 상대표준오차 25% 이상 표시입니다.")}`;
 }
 
 function tableShell(title, description) {
@@ -342,6 +501,10 @@ function columnsForTab() {
       key: m.id, label: `${m.label} (%)`, title: `${m.label} 고용률`, value: r => r[m.id],
       display: r => formatNumeric(r[m.id], decimal) + flag(r[m.flag] === 1)
     })),
+    { key: "age_gap", label: "고령층−청년 (%p)", title: "두 연령대의 고용률 격차",
+      value: ageGap,
+      display: row => delta(ageGap(row), "", decimal) + flag(row.youth_rate_rse25 === 1 || row.age_65plus_rate_rse25 === 1)
+    },
     column("youth_15_29_employed_persons", "청년 취업자 (명)", v => formatNumeric(v, number)),
     column("age_65plus_employed_persons", "고령 취업자 (명)", v => formatNumeric(v, number))
   ]);
@@ -354,7 +517,12 @@ function columnsForTab() {
       display: row => formatNumeric(industryShare(row, s.id), decimal) + flag(isFlagged(row, s.id))
     })),
     {
-      key: "industry_delta", label: `${chosen.short} 증감 (%p)`, title: `${chosen.label} 비중의 전년 동기 대비 증감`,
+      key: "industry_count", label: `${chosen.short} 취업자 (천 명)`, title: `${chosen.label} 취업자 수`,
+      value: row => row[`${chosen.id}_thousands`],
+      display: row => formatNumeric(row[`${chosen.id}_thousands`], number) + flag(isFlagged(row, chosen.id))
+    },
+    {
+      key: "industry_delta", label: `${chosen.short} 비중 증감 (%p)`, title: `${chosen.label} 비중의 전년 동기 대비 증감`,
       value: changeValue,
       display: r => delta(changeValue(r), "", decimal) + flag(present(changeValue(r)) && (isFlagged(r, chosen.id) || isFlagged(prev?.get(r.key), chosen.id)))
     }
@@ -368,7 +536,7 @@ function recordsForTab() {
 }
 
 function filteredRows(columns) {
-  const query = state.search.replace(/\s/g, "").trim();
+  const query = state.search.replace(/\s/g, "");
   const rows = cohort(recordsForTab()).filter(r => r.label.replace(/\s/g, "").includes(query));
   const { key, direction } = state.sorts[state.tab];
   const getter = columns.find(c => c.key === key).value;
@@ -411,9 +579,10 @@ function renderSources() {
     <p>국가데이터처 보도자료의 16개 시도, 거주지 기준 228개 시군구입니다. 세종은 시군구 보도자료 범위에서 제외되며, 일반구는 상위 시 단위로 집계됩니다. 특광역시의 군은 해당 특광역시에 포함합니다. 계룡시는 통계표 수치를 포함합니다.</p>
     <h3>계산 기준</h3>
     <ul>
-      <li>고용률은 해당 연령대 인구 중 취업자의 비율입니다. 중앙값은 필터에 해당하는 시군구 고용률의 비가중 중앙값입니다.</li>
+      <li>고용률은 해당 연령대 인구 중 취업자의 비율입니다. 분포와 중앙값은 시군구를 같은 비중으로 집계합니다. 가운데 50% 범위는 25~75백분위입니다.</li>
       <li>고용률과 취업자 증감은 국가데이터처의 전년 동기 대비 공표값입니다. 반올림 때문에 화면에 표시된 두 시점 수치의 차이와 다를 수 있습니다.</li>
       <li>산업 비중은 거주지 기준 6개 산업군의 취업자 수를 전체 취업자 수로 나눈 값입니다. 제11차 한국표준산업분류 기준을 맞추기 위해 2024년 산업은 2025년 자료의 전년 동기 비교열을 썼습니다.</li>
+      <li>산업 비중 증감과 연령대 고용률 격차는 %p 단위로 표시합니다. 산업 비중은 두 반기 모두 값이 있는 시군구를 비교하며, 계산된 차이가 소수 첫째 자리에서 0.0%p이면 보합입니다.</li>
       <li>‘—’는 공표값이나 비교 자료가 없는 경우입니다. *는 확인된 상대표준오차 25% 이상 공표값을 표시합니다. 연령별 표의 표시는 보도자료 상·하위 표에서 확인된 고용률에 한합니다.</li>
     </ul>
     <h3>파일</h3>
@@ -454,7 +623,7 @@ function renderPanel() {
   el("period").value = period.id;
   el("period").disabled = isAge;
   el("filter-note").textContent = isAge
-    ? `${period.month} 기준 · 연령별 자료는 이 반기를 제공`
+    ? `${period.month} 기준 · 연령별 고용 자료 제공 반기`
     : `${period.month} 기준 · ${period.published} 공표`;
   const records = recordsForTab();
   const allRows = cohort(records);

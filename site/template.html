@@ -18,14 +18,14 @@
       </div>
       <div class="coverage">
         <span>최신 공표</span>
-        <strong id="latest-period"></strong>
-        <small id="latest-release"></small>
+        <strong id="latest-period"><!-- PERIOD --></strong>
+        <small id="latest-release"><!-- RELEASE --></small>
       </div>
     </div>
   </header>
 
   <main class="wrap" id="content">
-    <noscript>대시보드를 보려면 브라우저에서 JavaScript를 활성화해 주세요. <a href="data/employment.csv">고용 데이터 CSV</a></noscript>
+    <noscript>필터와 비교 그래프를 사용하려면 JavaScript를 켜 주세요. <a href="https://github.com/HSC-Class02/LJY_Employment/tree/main/docs/data">원자료 CSV</a></noscript>
     <nav class="tabs" aria-label="대시보드 메뉴">
       <button type="button" data-tab="employment" aria-pressed="true">고용 현황</button>
       <button type="button" data-tab="industry" aria-pressed="false">산업 구조</button>
@@ -40,7 +40,7 @@
       <p class="filter-note" id="filter-note" aria-live="polite"></p>
     </section>
 
-    <section id="panel" aria-live="off"></section>
+    <section id="panel"><!-- SUMMARY --></section>
     <section class="sources" id="sources-panel" hidden></section>
   </main>
 
