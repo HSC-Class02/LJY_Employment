@@ -79,8 +79,13 @@ def build():
         raise ValueError("Expected the same 228 districts for each employment period")
     if partition(age) != {periods[-1]: latest_regions}:
         raise ValueError("Age data must cover the latest period for the same regions")
+    boundaries = json.loads((DATA / "district-boundaries.topojson").read_text(encoding="utf-8"))
+    boundary_ids = [shape["id"] for shape in boundaries["objects"]["districts"]["geometries"]]
+    expected_boundaries = {f"{province}/{district}" for province, district in latest_regions} | {"세종/세종시"}
+    if len(boundary_ids) != len(expected_boundaries) or set(boundary_ids) != expected_boundaries:
+        raise ValueError("The map must have one boundary per statistical district and an unclassified Sejong")
     latest = meta["periods"][-1]
-    payload = {"meta": meta, "employment": employment, "industry": industry, "age": age}
+    payload = {"meta": meta, "employment": employment, "industry": industry, "age": age, "boundaries": boundaries}
     packed = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     page = (ROOT / "template.html").read_text(encoding="utf-8")
     page = page.replace("<!-- PERIOD -->", escape(latest["label"]))
@@ -88,6 +93,7 @@ def build():
     page = page.replace("<!-- SUMMARY -->", snapshot(latest, employment, age))
     page = page.replace("/* STYLE */", (ROOT / "style.css").read_text(encoding="utf-8"))
     page = page.replace("/* DATA */", packed)
+    page = page.replace("/* MAP SCRIPT */", (ROOT / "map.js").read_text(encoding="utf-8"))
     page = page.replace("/* SCRIPT */", (ROOT / "app.js").read_text(encoding="utf-8"))
     for target in (ROOT.parent, DOCS):
         (target / "index.html").write_text(page, encoding="utf-8")

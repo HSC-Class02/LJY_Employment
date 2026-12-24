@@ -1,6 +1,6 @@
 "use strict";
 
-const { meta, employment, industry, age } = JSON.parse(document.querySelector("#regional-data").textContent);
+const { meta, employment, industry, age, boundaries } = JSON.parse(document.querySelector("#regional-data").textContent);
 const number = new Intl.NumberFormat("ko-KR");
 const whole = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -43,13 +43,14 @@ const byAge = index(age);
 const agePeriod = [...byAge.keys()].at(-1);
 const defaultPlace = "경기/화성시";
 const state = {
-  tab: "employment", period: latest.id, province: "", focus: defaultPlace,
+  tab: globalThis.location?.hash === "#map" ? "map" : "employment", period: latest.id, province: "", focus: defaultPlace,
   employmentMetric: employmentMetrics[0].id, ageMetric: ageMetrics[0].id,
-  industryMetric: "mining_manufacturing", search: "",
+  industryMetric: "mining_manufacturing", mapIndicator: "rate", mapZoom: false, search: "",
   sorts: {
     employment: { key: "employment_rate_pct", direction: -1 },
     industry: { key: "mining_manufacturing", direction: -1 },
-    age: { key: "youth_15_29_rate_pct", direction: -1 }
+    age: { key: "youth_15_29_rate_pct", direction: -1 },
+    map: { key: "map_value", direction: -1 }
   }
 };
 
@@ -508,6 +509,15 @@ function columnsForTab() {
     column("youth_15_29_employed_persons", "청년 취업자 (명)", v => formatNumeric(v, number)),
     column("age_65plus_employed_persons", "고령 취업자 (명)", v => formatNumeric(v, number))
   ]);
+  if (state.tab === "map") {
+    const indicator = activeMapIndicator();
+    const value = row => mapValue(row, indicator);
+    const label = mapLabel(indicator);
+    return initial.concat({
+      key: "map_value", label: `${label} (${indicator.unit})`, title: label, value,
+      display: row => formatMapValue(value(row), indicator) + flag(present(value(row)) && mapFlag(row, indicator))
+    });
+  }
   const chosen = sectors.find(s => s.id === state.industryMetric);
   const prev = byIndustry.get(previousId(state.period));
   const changeValue = row => industryDelta(row, prev?.get(row.key), chosen.id);
@@ -532,6 +542,7 @@ function columnsForTab() {
 function recordsForTab() {
   if (state.tab === "industry") return byIndustry.get(state.period);
   if (state.tab === "age") return byAge.get(agePeriod);
+  if (state.tab === "map") return mapRecords(activeMapIndicator());
   return byEmployment.get(state.period);
 }
 
@@ -585,6 +596,8 @@ function renderSources() {
       <li>산업 비중 증감과 연령대 고용률 격차는 %p 단위로 표시합니다. 산업 비중은 두 반기 모두 값이 있는 시군구를 비교하며, 계산된 차이가 소수 첫째 자리에서 0.0%p이면 보합입니다.</li>
       <li>‘—’는 공표값이나 비교 자료가 없는 경우입니다. *는 확인된 상대표준오차 25% 이상 공표값을 표시합니다. 연령별 표의 표시는 보도자료 상·하위 표에서 확인된 고용률에 한합니다.</li>
     </ul>
+    <h3>지도 경계</h3>
+    <p>${safe(boundaries.source.version)} 기준 행정경계를 모든 조사 반기에 공통 적용합니다. 일반구는 상위 시 단위로 통합했습니다. ${link(boundaries.source.provider_url, "통계지리정보서비스(SGIS)")} · ${link(boundaries.source.dataset_url, "가공 데이터 vuski/admdongkor")} · ${link(boundaries.source.license_url, "이용 조건")}</p>
     <h3>파일</h3>
     <div class="downloads">
       <button class="button" type="button" data-download="employment">employment.csv</button>
@@ -612,13 +625,14 @@ function updateFocusOptions() {
 }
 
 function renderPanel() {
+  document.querySelectorAll("[data-tab]").forEach(button => button.setAttribute("aria-pressed", button.dataset.tab === state.tab));
   const showingSources = state.tab === "sources";
   el("panel").hidden = showingSources;
   el("sources-panel").hidden = !showingSources;
   el("filters").hidden = showingSources;
   if (showingSources) return;
 
-  const isAge = state.tab === "age";
+  const isAge = state.tab === "age" || (state.tab === "map" && activeMapIndicator().dataset === "age");
   const period = periodById(isAge ? agePeriod : state.period);
   el("period").value = period.id;
   el("period").disabled = isAge;
@@ -628,10 +642,27 @@ function renderPanel() {
   const records = recordsForTab();
   const allRows = cohort(records);
   const current = records.get(state.focus);
-  const renderer = { employment: overviewPanel, industry: industryPanel, age: agePanel }[state.tab];
+  const renderer = { employment: overviewPanel, industry: industryPanel, age: agePanel, map: mapPanel }[state.tab];
   el("panel").innerHTML = renderer(allRows, current);
   if (state.tab === "industry") el("industry-metric").value = state.industryMetric;
+  if (state.tab === "map") {
+    el("map-indicator").value = state.mapIndicator;
+    const sector = el("map-sector");
+    if (sector) sector.value = state.industryMetric;
+    drawDistrictMap();
+  }
   renderTable();
+}
+
+function chooseDistrict(key, originatingClass) {
+  state.focus = key;
+  el("focus").value = key;
+  const scrollTop = document.querySelector(".table-scroll").scrollTop;
+  renderPanel();
+  document.querySelector(".table-scroll").scrollTop = scrollTop;
+  if (originatingClass) {
+    document.querySelector(`.${originatingClass}[data-pick="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  }
 }
 
 function downloadedCsv(filename, rows) {
@@ -651,7 +682,7 @@ function downloadedCsv(filename, rows) {
 function downloadDataset(name) {
   if (name === "filtered") {
     const columns = columnsForTab();
-    const id = state.tab === "age" ? agePeriod : state.period;
+    const id = el("period").value;
     downloadedCsv(`${state.tab}_${id}_filtered.csv`, [
       ["조사 반기", ...columns.map(c => c.label)],
       ...filteredRows(columns).map(r => [periodById(id).label, ...columns.map(c => {
@@ -676,16 +707,22 @@ renderPanel();
 el("period").addEventListener("change", event => { state.period = event.target.value; renderPanel(); });
 el("province").addEventListener("change", event => {
   state.province = event.target.value;
+  state.mapZoom = false;
   state.search = "";
   updateFocusOptions();
   renderPanel();
 });
 el("focus").addEventListener("change", event => { state.focus = event.target.value; renderPanel(); });
 el("panel").addEventListener("change", event => {
-  if (event.target.id !== "industry-metric") return;
-  state.industryMetric = event.target.value;
+  const { id, value } = event.target;
+  if (id === "industry-metric" || id === "map-sector") {
+    state.industryMetric = value;
+  } else if (id === "map-indicator") {
+    state.mapIndicator = value;
+    state.sorts.map = { key: "map_value", direction: -1 };
+  } else return;
   renderPanel();
-  el("industry-metric").focus({ preventScroll: true });
+  el(id).focus({ preventScroll: true });
 });
 el("panel").addEventListener("input", event => {
   if (event.target.id !== "search") return;
@@ -696,25 +733,25 @@ el("panel").addEventListener("input", event => {
 el("content").addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button) return;
-  const { tab, control, value, pick, sort, download } = button.dataset;
+  const { tab, control, value, pick, sort, download, mapZoom } = button.dataset;
   if (tab && tab !== state.tab) {
     state.tab = tab;
     state.search = "";
-    document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === tab));
+    if (tab === "map" || globalThis.location?.hash === "#map") {
+      globalThis.history?.replaceState(null, "", tab === "map" ? "#map" : "#content");
+    }
     renderPanel();
+  } else if (mapZoom !== undefined) {
+    state.mapZoom = !state.mapZoom;
+    renderPanel();
+    document.querySelector("[data-map-zoom]")?.focus({ preventScroll: true });
   } else if (control) {
     state[control] = value;
     state.sorts[state.tab] = { key: value, direction: -1 };
     renderPanel();
     document.querySelector(`[data-control="${control}"][data-value="${value}"]`)?.focus({ preventScroll: true });
   } else if (pick) {
-    state.focus = pick;
-    el("focus").value = pick;
-    const scrollTop = document.querySelector(".table-scroll").scrollTop;
-    const fromTable = button.classList.contains("row-select");
-    renderPanel();
-    document.querySelector(".table-scroll").scrollTop = scrollTop;
-    document.querySelector(`.${fromTable ? "row-select" : "chart-select"}[data-pick="${CSS.escape(pick)}"]`)?.focus({ preventScroll: true });
+    chooseDistrict(pick, button.classList.contains("row-select") ? "row-select" : "chart-select");
   } else if (sort) {
     const current = state.sorts[state.tab];
     const numericDefault = sort === "province" || sort === "district" ? 1 : -1;
